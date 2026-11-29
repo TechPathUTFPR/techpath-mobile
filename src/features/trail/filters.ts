@@ -9,7 +9,7 @@ const time = (iso: string) => {
 
 /**
  * - todos:     todas as trilhas do usuário, na ordem em que foram recomendadas (mais antiga primeiro)
- * - favoritos: só as favoritas (o sistema de favoritos ainda não existe => vazio)
+ * - favoritos: só as favoritas (estrela no cartão)
  * - recentes:  CRITÉRIO DOCUMENTADO: data da última atividade (etapa concluída ou, sem progresso,
  *              a data da recomendação), da mais recente para a mais antiga
  */
@@ -26,7 +26,7 @@ export function applyTrailFilter(trails: MyTrail[], filter: TrailFilter): MyTrai
 
 export function emptyTrailMessage(filter: TrailFilter): string {
   if (filter === 'favoritos') {
-    return 'Você ainda não tem trilhas favoritas. A função de favoritar ainda não está disponível.';
+    return 'Você ainda não tem trilhas favoritas. Toque na estrela de uma trilha para favoritá-la.';
   }
   return 'Você ainda não tem trilhas. Faça uma avaliação para receber a trilha da sua área.';
 }

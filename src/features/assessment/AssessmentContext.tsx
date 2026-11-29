@@ -1,17 +1,16 @@
 import { ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { useRouter } from 'expo-router';
-import { getSession, getUserKey } from '../../services/session';
-import { AREAS } from '../../data/questionnaire';
+import { ApiError, friendlyMessage, isOfflineError } from '../../services/apiError';
+import { useAuth } from '../auth/AuthContext';
+import { assessmentApi } from './assessmentApi';
 import {
-  createAssessment,
-  finalizeAssessment,
-  stateFromStored,
-  summarize,
-  syncStored,
+  answersFromAvaliacao,
+  pendingAnswers,
+  stateFromAvaliacao,
   toAssessmentResult,
-} from './assessmentModel';
+  toHistoryItem,
+  toggleFavorite as toggleFavoriteList,
+} from './apiMapping';
 import { asyncKeyValueStorage } from './asyncStorage';
-import { buildDemoResult } from './demoData';
 import {
   AdvanceOutcome,
   AssessmentState,
@@ -20,230 +19,318 @@ import {
   selectOption,
   tryAdvance,
 } from './logic';
-import { IncompleteAssessmentError } from './scoring';
-import { emptyStore, loadUserStore, saveUserStore } from './storage';
-import { AssessmentResult, HistoryItem, StoredAssessment } from './types';
+import { UserCache, emptyCache, loadUserCache, removeFromCache, saveUserCache } from './storage';
+import { Answers, ApiOption, AssessmentResult, HistoryItem } from './types';
 
-type InitInfo = { historyCount: number; hasInProgress: boolean };
+export type NextOutcome = AdvanceOutcome | 'error';
 
 type AssessmentContextValue = {
-  /** Dados do usuário já carregados do aparelho. */
+  /** Dados do usuário carregados (servidor ou cache). */
   ready: boolean;
+  /** Erro ao carregar do servidor (pode haver dados do cache mesmo assim). */
   loadError: string | null;
-  storageError: string | null;
+  /** true = mostrando dados do cache porque o servidor não respondeu. */
+  offline: boolean;
   /** Estado da avaliação em andamento (o que a tela do questionário exibe). */
   state: AssessmentState;
-  /** Há uma avaliação com respostas para retomar ("Continuar de onde parei"). */
+  /** Há uma avaliação em andamento no servidor ("Continuar de onde parei"). */
   hasInProgress: boolean;
   /** Avaliações concluídas, da mais antiga para a mais recente. */
   history: HistoryItem[];
-  /** Resultado em exibição (recém-calculado, aberto do histórico ou simulado). */
+  /** Resultado em exibição (recém-calculado ou aberto do histórico). */
   result: AssessmentResult | null;
-  /** Carrega os dados do usuário (chamado após login). */
-  init: (userKey: string) => Promise<InitInfo>;
-  /** Inicia uma avaliação nova ou retoma a que está em andamento (RN07). */
-  begin: () => void;
+  /** Salvando resposta / finalizando. */
+  saving: boolean;
+  /** Recarrega histórico e avaliação em andamento do servidor. */
+  refresh: () => Promise<void>;
+  /** POST /avaliacoes: inicia ou retoma a avaliação (RN07). Lança ApiError. */
+  begin: () => Promise<void>;
   select: (optionId: string) => void;
-  goNext: () => AdvanceOutcome;
+  /** Salva a resposta atual (PUT) e avança; na última, finaliza (POST /finalizar). */
+  goNext: () => Promise<{ outcome: NextOutcome; error?: string }>;
   goBack: () => void;
-  /** Abre o resultado de uma avaliação do histórico (somente leitura). */
-  openHistoryResult: (id: string) => boolean;
-  /** Logout: limpa a MEMÓRIA. Não apaga o que está salvo no aparelho. */
-  reset: () => void;
-  loadDemoResult: () => void;
+  /** Abre o resultado de uma avaliação do histórico (cache → servidor). */
+  openHistoryResult: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  /** DELETE /avaliacoes/:id. */
+  deleteAssessment: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  /** Favoritar/desfavoritar (só neste aparelho). */
+  toggleFavorite: (id: string) => Promise<void>;
 };
 
 const Ctx = createContext<AssessmentContextValue | null>(null);
 
-const nowIso = () => new Date().toISOString();
-
 /**
- * Guarda o andamento do questionário e o histórico do usuário, e os persiste no aparelho
- * (AsyncStorage) a cada resposta (RN06). Telas diferentes leem o MESMO objeto de resultado,
- * então abrir/voltar nunca recalcula nada.
+ * Questionário, resultado e histórico com PERSISTÊNCIA REMOTA (SCRUM-60):
+ * tudo vem da API /avaliacoes do backend — o cálculo é só no servidor (RN10).
+ * Um cache local por usuário (AsyncStorage) permite abrir histórico e resultados
+ * sem conexão; favoritos existem só no aparelho.
+ *
+ * Carrega sozinho quando o usuário entra e limpa a memória quando ele sai.
  */
 export function AssessmentProvider({ children }: { children: ReactNode }) {
+  const { status, userKey } = useAuth();
+
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [storageError, setStorageError] = useState<string | null>(null);
+  const [offline, setOffline] = useState(false);
   const [state, setState] = useState<AssessmentState>(initialState());
-  const [inProgress, setInProgress] = useState<StoredAssessment | null>(null);
-  const [historyRaw, setHistoryRaw] = useState<StoredAssessment[]>([]);
+  const [assessmentId, setAssessmentId] = useState<string | null>(null);
+  const [cache, setCache] = useState<UserCache>(emptyCache());
   const [result, setResult] = useState<AssessmentResult | null>(null);
+  const [saving, setSaving] = useState(false);
 
-  const userKeyRef = useRef<string | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
-  const inProgressRef = useRef<StoredAssessment | null>(null);
-  const historyRef = useRef<StoredAssessment[]>([]);
-  const writeChain = useRef<Promise<void>>(Promise.resolve());
-  const initRef = useRef<{ key: string; promise: Promise<InitInfo> } | null>(null);
+  const savedAnswersRef = useRef<Answers>({});
+  const assessmentIdRef = useRef<string | null>(null);
+  const optionsRef = useRef<ApiOption[] | null>(null);
+  const cacheRef = useRef<UserCache>(cache);
+  const userKeyRef = useRef<string | null>(null);
+  const savingRef = useRef(false);
 
-  /** Grava (em fila, para não misturar escritas) o estado atual do usuário. */
-  const persist = useCallback((nextInProgress: StoredAssessment | null, nextHistory: StoredAssessment[]) => {
-    inProgressRef.current = nextInProgress;
-    historyRef.current = nextHistory;
-    setInProgress(nextInProgress);
-    setHistoryRaw(nextHistory);
+  const writeCache = useCallback((next: UserCache) => {
+    cacheRef.current = next;
+    setCache(next);
     const key = userKeyRef.current;
-    if (!key) return;
-    const snapshot = { version: 1 as const, inProgress: nextInProgress, history: nextHistory };
-    writeChain.current = writeChain.current
-      .then(() => saveUserStore(asyncKeyValueStorage, key, snapshot))
-      .then(() => setStorageError(null))
-      .catch(() => setStorageError('Não foi possível salvar seu progresso neste aparelho.'));
+    if (key) saveUserCache(asyncKeyValueStorage, key, next).catch(() => undefined);
   }, []);
 
-  const init = useCallback((userKey: string): Promise<InitInfo> => {
-    // Só reaproveita uma carga que ainda está EM ANDAMENTO para o mesmo usuário.
-    if (initRef.current && initRef.current.key === userKey) return initRef.current.promise;
-
-    const promise: Promise<InitInfo> = (async (): Promise<InitInfo> => {
-      userKeyRef.current = userKey;
-      setReady(false);
-      setLoadError(null);
-      // espera escritas pendentes (ex.: avaliação recém-concluída) antes de reler o aparelho
-      await writeChain.current.catch(() => undefined);
-      let store = emptyStore();
-      try {
-        store = await loadUserStore(asyncKeyValueStorage, userKey);
-      } catch {
-        setLoadError('Não foi possível carregar seus dados salvos neste aparelho.');
-      }
-      inProgressRef.current = store.inProgress;
-      historyRef.current = store.history;
-      setInProgress(store.inProgress);
-      setHistoryRaw(store.history);
-      const core = store.inProgress ? stateFromStored(store.inProgress) : initialState();
-      stateRef.current = core;
-      setState(core);
-      setResult(null);
-      setReady(true);
-      return {
-        historyCount: store.history.length,
-        hasInProgress: !!store.inProgress && Object.keys(store.inProgress.answers).length > 0,
-      };
-    })();
-
-    initRef.current = { key: userKey, promise };
-    promise.finally(() => {
-      if (initRef.current?.promise === promise) initRef.current = null;
-    });
-    return promise;
-  }, []);
-
-  const commit = useCallback(
-    (core: AssessmentState) => {
-      stateRef.current = core;
-      setState(core);
-      const current = inProgressRef.current;
-      if (current) persist(syncStored(current, core, nowIso()), historyRef.current);
-    },
-    [persist],
-  );
-
-  const begin = useCallback(() => {
-    setResult(null);
-    const existing = inProgressRef.current;
-    if (existing) {
-      const core = stateFromStored(existing);
-      stateRef.current = core;
-      setState(core);
-      return; // retoma de onde parou
+  const applyInProgress = useCallback((avaliacao: Parameters<typeof stateFromAvaliacao>[0] | null) => {
+    if (!avaliacao || !optionsRef.current) {
+      assessmentIdRef.current = null;
+      setAssessmentId(null);
+      savedAnswersRef.current = {};
+      return;
     }
-    const created = createAssessment({ now: nowIso() });
-    const core = stateFromStored(created);
+    const core = stateFromAvaliacao(avaliacao, optionsRef.current);
+    savedAnswersRef.current = answersFromAvaliacao(avaliacao);
+    assessmentIdRef.current = avaliacao.id;
+    setAssessmentId(avaliacao.id);
     stateRef.current = core;
     setState(core);
-    persist(created, historyRef.current);
-  }, [persist]);
+  }, []);
 
-  const select = useCallback(
-    (optionId: string) => {
-      const next = selectOption(stateRef.current, optionId);
-      if (next !== stateRef.current) commit(next);
-    },
-    [commit],
-  );
-
-  const goNext = useCallback((): AdvanceOutcome => {
-    const { state: next, outcome } = tryAdvance(stateRef.current);
-    if (outcome === 'blocked') return outcome;
-    if (outcome === 'advanced') {
-      commit(next);
-      return outcome;
-    }
-    // concluída: calcula e move para o histórico (RN02, RN08)
-    const current = inProgressRef.current;
-    if (!current) return 'blocked';
+  /** Busca histórico + avaliação em andamento no servidor; em falha, mantém o cache. */
+  const sync = useCallback(async () => {
+    const key = userKeyRef.current;
+    if (!key) return;
     try {
-      const now = nowIso();
-      const finalized = finalizeAssessment(syncStored(current, next, now), now);
+      const [history, current, options] = await Promise.all([
+        assessmentApi.history(),
+        assessmentApi.inProgress(),
+        optionsRef.current ? Promise.resolve(optionsRef.current) : assessmentApi.options(),
+      ]);
+      if (userKeyRef.current !== key) return; // trocou de usuário no meio
+      optionsRef.current = options;
+      applyInProgress(current.avaliacao);
+      // remove do cache resultados de avaliações que não existem mais
+      const ids = new Set(history.map((h) => h.id));
+      const results = Object.fromEntries(Object.entries(cacheRef.current.results).filter(([id]) => ids.has(id)));
+      writeCache({ ...cacheRef.current, history, results, syncedAt: new Date().toISOString() });
+      setLoadError(null);
+      setOffline(false);
+    } catch (error) {
+      if (error instanceof ApiError && error.kind === 'unauthorized') return; // AuthProvider cuida
+      setLoadError(friendlyMessage(error, 'Não foi possível carregar seus dados.'));
+      setOffline(isOfflineError(error));
+    }
+  }, [applyInProgress, writeCache]);
+
+  // Entrou: carrega cache e sincroniza. Saiu: limpa tudo da memória.
+  useEffect(() => {
+    if (status !== 'signedIn' || !userKey) {
+      userKeyRef.current = null;
+      optionsRef.current = null;
+      assessmentIdRef.current = null;
+      savedAnswersRef.current = {};
+      cacheRef.current = emptyCache();
+      setCache(emptyCache());
+      setAssessmentId(null);
+      setState(initialState());
+      setResult(null);
+      setLoadError(null);
+      setOffline(false);
+      setReady(false);
+      return;
+    }
+    let active = true;
+    userKeyRef.current = userKey;
+    setReady(false);
+    (async () => {
+      const local = await loadUserCache(asyncKeyValueStorage, userKey).catch(() => emptyCache());
+      if (!active) return;
+      cacheRef.current = local;
+      setCache(local);
+      await sync();
+      if (active) setReady(true);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [status, userKey, sync]);
+
+  const refresh = useCallback(async () => {
+    setReady(false);
+    await sync();
+    setReady(true);
+  }, [sync]);
+
+  const begin = useCallback(async () => {
+    setResult(null);
+    if (!optionsRef.current) optionsRef.current = await assessmentApi.options();
+    const avaliacao = await assessmentApi.start();
+    applyInProgress(avaliacao);
+  }, [applyInProgress]);
+
+  const select = useCallback((optionId: string) => {
+    const next = selectOption(stateRef.current, optionId);
+    if (next !== stateRef.current) {
       stateRef.current = next;
       setState(next);
-      setResult(toAssessmentResult(finalized));
-      persist(null, [...historyRef.current, finalized]);
-      return 'completed';
-    } catch (e) {
-      if (e instanceof IncompleteAssessmentError) return 'blocked';
-      setStorageError('Não foi possível calcular o resultado.');
-      return 'blocked';
     }
-  }, [commit, persist]);
+  }, []);
 
   const goBack = useCallback(() => {
-    commit(goBackState(stateRef.current));
-  }, [commit]);
-
-  const openHistoryResult = useCallback((id: string) => {
-    const item = historyRef.current.find((a) => a.id === id);
-    const r = item ? toAssessmentResult(item) : null;
-    setResult(r);
-    return !!r;
+    const next = goBackState(stateRef.current);
+    stateRef.current = next;
+    setState(next);
   }, []);
 
-  const reset = useCallback(() => {
-    userKeyRef.current = null;
-    initRef.current = null;
-    inProgressRef.current = null;
-    historyRef.current = [];
-    stateRef.current = initialState();
-    setState(initialState());
-    setInProgress(null);
-    setHistoryRaw([]);
-    setResult(null);
-    setLoadError(null);
-    setStorageError(null);
-    setReady(false);
-  }, []);
+  const goNext = useCallback(async (): Promise<{ outcome: NextOutcome; error?: string }> => {
+    if (savingRef.current) return { outcome: 'blocked' };
+    const id = assessmentIdRef.current;
+    const { state: next, outcome } = tryAdvance(stateRef.current);
+    if (outcome === 'blocked' || !id) return { outcome: 'blocked' };
 
-  const loadDemoResult = useCallback(() => setResult(buildDemoResult()), []);
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      // "Próxima" salva a resposta da pergunta atual (RN06); RN03: reenviar substitui.
+      const current = stateRef.current.questions[stateRef.current.index];
+      const toSave = pendingAnswers(stateRef.current.answers, savedAnswersRef.current, current ? [current.id] : []);
+      if (toSave.length > 0) {
+        await assessmentApi.saveAnswers(id, toSave);
+        toSave.forEach((r) => {
+          savedAnswersRef.current = { ...savedAnswersRef.current, [String(r.perguntaId)]: [String(r.opcaoId)] };
+        });
+      }
 
-  const history = useMemo(
-    () => historyRaw.map((a) => summarize(a, AREAS)).filter((h): h is HistoryItem => h !== null),
-    [historyRaw],
-  );
-  const hasInProgress = !!inProgress && Object.keys(inProgress.answers).length > 0;
+      if (outcome === 'advanced') {
+        stateRef.current = next;
+        setState(next);
+        return { outcome };
+      }
+
+      // Última pergunta: envia o que faltar e finaliza (o backend valida 100% e calcula).
+      const missing = pendingAnswers(stateRef.current.answers, savedAnswersRef.current);
+      if (missing.length > 0) await assessmentApi.saveAnswers(id, missing);
+      const api = await assessmentApi.finalize(id);
+      const finished = toAssessmentResult(api);
+      setResult(finished);
+      stateRef.current = next;
+      setState(next);
+      assessmentIdRef.current = null;
+      setAssessmentId(null);
+      savedAnswersRef.current = {};
+      writeCache({
+        ...cacheRef.current,
+        results: { ...cacheRef.current.results, [finished.id]: finished },
+        history: [
+          {
+            id: api.avaliacaoId,
+            concluidaEm: api.concluidaEm,
+            perfilHibrido: api.perfilHibrido,
+            areasPrincipais: api.ranking
+              .filter((r) => r.principal)
+              .map((r) => ({ codigo: r.codigo, nome: r.nome, percentual: r.percentual })),
+          },
+          ...cacheRef.current.history.filter((h) => h.id !== api.avaliacaoId),
+        ],
+      });
+      sync(); // confirma com o servidor em segundo plano
+      return { outcome: 'completed' };
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 422) {
+        // Alguma resposta não chegou ao servidor: recarrega e leva à primeira pendente.
+        const current = await assessmentApi.start().catch(() => null);
+        if (current) applyInProgress(current);
+        return { outcome: 'error', error: error.message };
+      }
+      return {
+        outcome: 'error',
+        error: isOfflineError(error)
+          ? 'Sem conexão: sua resposta não foi salva. Verifique a internet e toque em "Próxima" de novo.'
+          : friendlyMessage(error, 'Não foi possível salvar sua resposta. Tente de novo.'),
+      };
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  }, [applyInProgress, sync, writeCache]);
+
+  const openHistoryResult = useCallback(async (id: string) => {
+    const cached = cacheRef.current.results[id];
+    if (cached) {
+      setResult(cached);
+      return { ok: true };
+    }
+    try {
+      const fetched = toAssessmentResult(await assessmentApi.result(id));
+      writeCache({ ...cacheRef.current, results: { ...cacheRef.current.results, [id]: fetched } });
+      setResult(fetched);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: friendlyMessage(error, 'Não foi possível abrir este resultado.') };
+    }
+  }, [writeCache]);
+
+  const deleteAssessment = useCallback(async (id: string) => {
+    try {
+      await assessmentApi.remove(id);
+    } catch (error) {
+      if (!(error instanceof ApiError && error.kind === 'not_found')) {
+        return { ok: false, error: friendlyMessage(error, 'Não foi possível excluir. Tente de novo.') };
+      }
+    }
+    writeCache(removeFromCache(cacheRef.current, id));
+    setResult((r) => (r?.id === id ? null : r));
+    return { ok: true };
+  }, [writeCache]);
+
+  const toggleFavorite = useCallback(async (id: string) => {
+    writeCache({ ...cacheRef.current, favorites: toggleFavoriteList(cacheRef.current.favorites, id) });
+  }, [writeCache]);
+
+  const history = useMemo(() => {
+    const favorites = new Set(cache.favorites);
+    return cache.history
+      .map((h) => toHistoryItem(h, favorites))
+      .filter((h): h is HistoryItem => h !== null)
+      .sort((a, b) => new Date(a.completedAt).getTime() - new Date(b.completedAt).getTime());
+  }, [cache]);
+
+  const hasInProgress = !!assessmentId && Object.keys(state.answers).length > 0;
 
   const value = useMemo<AssessmentContextValue>(
     () => ({
       ready,
       loadError,
-      storageError,
+      offline,
       state,
       hasInProgress,
       history,
       result,
-      init,
+      saving,
+      refresh,
       begin,
       select,
       goNext,
       goBack,
       openHistoryResult,
-      reset,
-      loadDemoResult,
+      deleteAssessment,
+      toggleFavorite,
     }),
-    [ready, loadError, storageError, state, hasInProgress, history, result, init, begin, select, goNext, goBack, openHistoryResult, reset, loadDemoResult],
+    [ready, loadError, offline, state, hasInProgress, history, result, saving, refresh, begin, select, goNext, goBack, openHistoryResult, deleteAssessment, toggleFavorite],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
@@ -255,32 +342,7 @@ export function useAssessment(): AssessmentContextValue {
   return ctx;
 }
 
-/**
- * Garante sessão e dados carregados para a tela. Sem sessão -> Login.
- * (O app sempre abre no Login, então normalmente `ready` já é true ao chegar aqui;
- * isto cobre recarga de tela durante o desenvolvimento.)
- */
+/** Compatibilidade com as telas: `true` quando os dados do usuário já estão carregados. */
 export function useAssessmentBootstrap() {
-  const router = useRouter();
-  const { ready, init } = useAssessment();
-
-  useEffect(() => {
-    if (ready) return;
-    let active = true;
-    getSession()
-      .then(async (session) => {
-        if (!active) return;
-        if (!session) {
-          router.replace('/login');
-          return;
-        }
-        await init(getUserKey(session));
-      })
-      .catch(() => router.replace('/login'));
-    return () => {
-      active = false;
-    };
-  }, [ready, init, router]);
-
-  return ready;
+  return useAssessment().ready;
 }

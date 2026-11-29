@@ -11,15 +11,16 @@ import {
   Text,
   TextInput,
   View,
+  type TextInputInstance,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '../src/components/Button';
-import { GoogleIcon } from '../src/components/GoogleIcon';
 import { Logo } from '../src/components/Logo';
 import { TextField } from '../src/components/TextField';
 import { env } from '../src/config/env';
-import { useGoToStart } from '../src/features/assessment/navigation';
-import { AuthError, loginWithEmail } from '../src/services/authService';
+import { useAuth } from '../src/features/auth/AuthContext';
+import { friendlyMessage } from '../src/services/apiError';
+import { loginWithEmail } from '../src/services/authService';
 import { colors, fontSizes, layout } from '../src/theme/tokens';
 import { validateLoginEmail, validateLoginPassword } from '../src/utils/validation';
 
@@ -27,7 +28,9 @@ type FieldErrors = { email: string | null; password: string | null };
 
 export default function LoginScreen() {
   const router = useRouter();
-  const goToStart = useGoToStart(); // pós-login: Landing (sem resultados) ou Histórico (com resultados)
+  // Pós-login: o guard de rotas (app/_layout.tsx) troca para as telas privadas e o
+  // app/index.tsx decide entre Landing (sem resultados) e Home (com resultados).
+  const { setSession } = useAuth();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -35,8 +38,8 @@ export default function LoginScreen() {
   const [formError, setFormError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const emailRef = useRef<TextInput>(null);
-  const passwordRef = useRef<TextInput>(null);
+  const emailRef = useRef<TextInputInstance>(null);
+  const passwordRef = useRef<TextInputInstance>(null);
   // Trava síncrona: impede envio duplicado mesmo com toques rápidos
   // (o state `loading` só atualiza no próximo render).
   const submittingRef = useRef(false);
@@ -46,7 +49,7 @@ export default function LoginScreen() {
 
     const nextErrors: FieldErrors = {
       email: validateLoginEmail(email),
-      password: validateLoginPassword(password, env.authMode === 'simulated'),
+      password: validateLoginPassword(password),
     };
     setErrors(nextErrors);
     setFormError(null);
@@ -59,13 +62,11 @@ export default function LoginScreen() {
     submittingRef.current = true;
     setLoading(true);
     try {
-      // Modo simulado (padrão): sem servidor. Modo real: POST /users/login. Ver authService.ts.
-      await loginWithEmail(email.trim(), password);
-      await goToStart();
+      // POST /users/login (autenticação real; o login simulado foi removido).
+      const session = await loginWithEmail(email.trim(), password);
+      setSession(session);
     } catch (error) {
-      setFormError(
-        error instanceof AuthError ? error.message : 'Não foi possível entrar. Tente novamente.',
-      );
+      setFormError(friendlyMessage(error, 'Não foi possível entrar. Tente novamente.'));
     } finally {
       submittingRef.current = false;
       setLoading(false);
@@ -74,13 +75,6 @@ export default function LoginScreen() {
 
   // A tela existe, mas a redefinição real depende do backend (ver reset-password.tsx).
   const handleForgotPassword = () => router.push('/reset-password');
-
-  const handleGoogle = () => {
-    Alert.alert(
-      'Login com Google indisponível',
-      'O backend do TechPath ainda não possui autenticação com Google, então não é possível entrar por aqui. Use seu e-mail e senha.',
-    );
-  };
 
   const openLegal = (url: string, title: string) => {
     if (!url) {
@@ -174,20 +168,6 @@ export default function LoginScreen() {
             </View>
           </View>
 
-          <View style={styles.dividerRow}>
-            <View style={styles.dividerLine} />
-            <Text style={styles.dividerLabel}>ou</Text>
-            <View style={styles.dividerLine} />
-          </View>
-
-          <Button
-            label="Continuar com o Google"
-            variant="secondary"
-            icon={<GoogleIcon />}
-            onPress={handleGoogle}
-            disabled={loading}
-          />
-
           <Text style={styles.footer}>
             Ao clicar em continuar, você concorda com os nossos{'\n'}
             <Text
@@ -249,18 +229,8 @@ const styles = StyleSheet.create({
   signupGroup: { flexDirection: 'row', alignItems: 'center' },
   noAccount: { fontSize: fontSizes.link, color: colors.textMuted },
   signup: { fontSize: fontSizes.link, fontWeight: '600', color: colors.textLink },
-  dividerRow: {
-    marginTop: 34,
-    marginBottom: 24,
-    height: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  dividerLine: { flex: 1, height: 1, backgroundColor: colors.divider },
-  dividerLabel: { fontSize: fontSizes.link, color: colors.dividerLabel },
   footer: {
-    marginTop: 20,
+    marginTop: 40,
     textAlign: 'center',
     fontSize: fontSizes.footer,
     lineHeight: 18,

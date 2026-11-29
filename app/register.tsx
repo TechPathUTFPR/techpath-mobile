@@ -9,6 +9,7 @@ import {
   Text,
   TextInput,
   View,
+  type TextInputInstance,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '../src/components/Button';
@@ -17,8 +18,9 @@ import { LabeledField } from '../src/components/LabeledField';
 import { Logo } from '../src/components/Logo';
 import { PasswordField } from '../src/components/PasswordField';
 import { TextField } from '../src/components/TextField';
-import { useGoToStart } from '../src/features/assessment/navigation';
-import { AuthError, registerWithEmail } from '../src/services/authService';
+import { useAuth } from '../src/features/auth/AuthContext';
+import { friendlyMessage } from '../src/services/apiError';
+import { registerWithEmail } from '../src/services/authService';
 import { registerLayout, screenColors } from '../src/theme/screens';
 import { colors, fontSizes, layout } from '../src/theme/tokens';
 import {
@@ -32,7 +34,7 @@ const NO_ERRORS: FieldErrors = { email: null, password: null, confirm: null };
 
 export default function RegisterScreen() {
   const router = useRouter();
-  const goToStart = useGoToStart();
+  const { setSession } = useAuth();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -41,9 +43,9 @@ export default function RegisterScreen() {
   const [formError, setFormError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const emailRef = useRef<TextInput>(null);
-  const passwordRef = useRef<TextInput>(null);
-  const confirmRef = useRef<TextInput>(null);
+  const emailRef = useRef<TextInputInstance>(null);
+  const passwordRef = useRef<TextInputInstance>(null);
+  const confirmRef = useRef<TextInputInstance>(null);
   // Trava síncrona contra envio duplicado (o state `loading` atualiza só no próximo render).
   const submittingRef = useRef(false);
 
@@ -67,12 +69,10 @@ export default function RegisterScreen() {
     submittingRef.current = true;
     setLoading(true);
     try {
-      await registerWithEmail(email.trim(), password); // cadastro REAL (backend)
-      await goToStart();
+      const session = await registerWithEmail(email.trim(), password); // POST /users/register
+      setSession(session); // o guard leva às telas privadas
     } catch (error) {
-      setFormError(
-        error instanceof AuthError ? error.message : 'Não foi possível criar a conta. Tente novamente.',
-      );
+      setFormError(friendlyMessage(error, 'Não foi possível criar a conta. Tente novamente.'));
     } finally {
       submittingRef.current = false;
       setLoading(false);

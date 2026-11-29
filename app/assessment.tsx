@@ -1,6 +1,6 @@
-import { useNavigation, useRouter } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useNavigation, usePreventRemove, useRouter } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BrandHeader } from '../src/components/BrandHeader';
 import { Button } from '../src/components/Button';
@@ -8,46 +8,51 @@ import { CategoryTag } from '../src/components/CategoryTag';
 import { OptionCard } from '../src/components/OptionCard';
 import { ProgressBar } from '../src/components/ProgressBar';
 import { StateMessage } from '../src/components/StateMessage';
-import { useAssessment, useAssessmentBootstrap } from '../src/features/assessment/AssessmentContext';
+import { useAssessment } from '../src/features/assessment/AssessmentContext';
+import { friendlyMessage } from '../src/services/apiError';
 import { getProgress, getSelected, isInProgress, isRequired } from '../src/features/assessment/logic';
 import { confirmLeave, useGoToStart } from '../src/features/assessment/navigation';
 import { assessmentLayout as L } from '../src/theme/screens';
 import { colors, fontSizes } from '../src/theme/tokens';
 
 const LEAVE_MESSAGE =
-  'Suas respostas já foram salvas neste aparelho e você poderá continuar de onde parou. Deseja sair da avaliação?';
+  'Suas respostas já foram salvas na sua conta e você poderá continuar de onde parou. Deseja sair da avaliação?';
 
 /**
  * Questionário DINÂMICO: uma única tela para qualquer quantidade de perguntas.
- * As perguntas (30 na v1) vêm do banco da especificação, embaralhadas UMA vez por avaliação.
- * A tela só recebe { id, enunciado, categoria, opções } — nunca área nem peso (RN05).
- * As respostas são salvas a cada passo (RN06) e a avaliação pode ser retomada (RN07).
+ * As perguntas (30 na v1) vêm do backend (POST /avaliacoes), embaralhadas UMA vez por avaliação.
+ * A tela só recebe { id, enunciado, opções } — nunca área nem peso (RN05).
+ * "Próxima" salva a resposta no servidor (PUT /avaliacoes/:id/respostas, RN06) e a
+ * avaliação pode ser retomada em qualquer aparelho (RN07). O cálculo é no backend (RN10).
  */
 export default function AssessmentScreen() {
   const router = useRouter();
   const navigation = useNavigation();
   const goToStart = useGoToStart();
-  const ready = useAssessmentBootstrap();
-  const { loadError, storageError, state, begin, select, goNext, goBack } = useAssessment();
+  const { ready, state, saving, begin, select, goNext, goBack } = useAssessment();
 
   const [began, setBegan] = useState(false);
+  const [beginError, setBeginError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const scrollRef = useRef<ScrollView>(null);
-  const allowLeaveRef = useRef(false);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
 
-  // Dados prontos: inicia uma avaliação nova ou retoma a que estava em andamento.
-  useEffect(() => {
-    if (ready && !began) {
-      begin();
+  // Dados prontos: inicia uma avaliação nova ou retoma a que estava em andamento (POST /avaliacoes).
+  const start = useCallback(async () => {
+    setBeginError(null);
+    setBegan(false);
+    try {
+      await begin();
       setBegan(true);
+    } catch (error) {
+      setBeginError(friendlyMessage(error, 'Não foi possível carregar o questionário.'));
     }
-  }, [ready, began, begin]);
+  }, [begin]);
 
   useEffect(() => {
-    if (storageError) Alert.alert('Atenção', storageError);
-  }, [storageError]);
+    if (ready) start();
+  }, [ready, start]);
 
   // A cada mudança de pergunta: volta ao topo e limpa o aviso.
   useEffect(() => {
@@ -55,44 +60,43 @@ export default function AssessmentScreen() {
     setNotice(null);
   }, [state.index]);
 
-  // Confirma antes de abandonar com respostas (seta do sistema, gesto ou botão do Android).
+  // Saída já confirmada: primeiro desliga a proteção (re-render) e só então navega.
+  const [exit, setExit] = useState<(() => void) | null>(null);
   useEffect(() => {
-    return navigation.addListener('beforeRemove', (event) => {
-      if (allowLeaveRef.current || !isInProgress(stateRef.current)) return;
-      event.preventDefault();
-      confirmLeave({
-        title: 'Sair da avaliação?',
-        message: LEAVE_MESSAGE,
-        onConfirm: () => {
-          allowLeaveRef.current = true;
-          navigation.dispatch(event.data.action);
-        },
-      });
+    exit?.();
+  }, [exit]);
+  const leaveWith = (go: () => void) => setExit(() => go);
+
+  // Confirma antes de abandonar com respostas (seta do sistema, gesto ou botão do Android).
+  usePreventRemove(isInProgress(state) && !exit, ({ data }) => {
+    confirmLeave({
+      title: 'Sair da avaliação?',
+      message: LEAVE_MESSAGE,
+      onConfirm: () => leaveWith(() => navigation.dispatch(data.action)),
     });
-  }, [navigation]);
+  });
 
   const handleExit = () => {
-    const leave = () => {
-      allowLeaveRef.current = true;
-      goToStart();
-    };
     if (isInProgress(stateRef.current)) {
-      confirmLeave({ title: 'Sair da avaliação?', message: LEAVE_MESSAGE, onConfirm: leave });
+      confirmLeave({ title: 'Sair da avaliação?', message: LEAVE_MESSAGE, onConfirm: () => leaveWith(goToStart) });
     } else {
-      leave();
+      leaveWith(goToStart);
     }
   };
 
-  const handleNext = () => {
-    const outcome = goNext();
+  const handleNext = async () => {
+    const { outcome, error } = await goNext();
+    if (outcome === 'error') {
+      setNotice(error ?? 'Não foi possível salvar sua resposta. Tente de novo.');
+      return;
+    }
     if (outcome === 'blocked') {
-      setNotice('Selecione uma opção para continuar.');
+      if (!saving) setNotice('Selecione uma opção para continuar.');
       return;
     }
     setNotice(null);
     if (outcome === 'completed') {
-      allowLeaveRef.current = true;
-      router.replace('/result');
+      leaveWith(() => router.replace('/result'));
     }
   };
 
@@ -102,14 +106,15 @@ export default function AssessmentScreen() {
   const isLast = state.index >= questions.length - 1;
 
   let body;
-  if (!ready || !began) {
-    body = <StateMessage loading message="Carregando perguntas…" />;
-  } else if (loadError) {
+  if (beginError) {
     body = (
-      <StateMessage title="Não foi possível carregar o questionário" message={loadError}>
-        <Button label="Voltar ao início" onPress={goToStart} />
+      <StateMessage title="Não foi possível carregar o questionário" message={beginError}>
+        <Button label="Tentar de novo" onPress={start} />
+        <Button label="Voltar ao início" variant="secondary" onPress={goToStart} />
       </StateMessage>
     );
+  } else if (!ready || !began) {
+    body = <StateMessage loading message="Carregando perguntas…" />;
   } else if (!question) {
     body = (
       <StateMessage title="Nenhuma pergunta disponível" message="O questionário ainda não tem perguntas ativas.">
@@ -155,6 +160,7 @@ export default function AssessmentScreen() {
                 selected={selected.includes(option.id)}
                 multiple={question.multiple}
                 onPress={() => {
+                  if (saving) return;
                   select(option.id);
                   setNotice(null);
                 }}
@@ -171,11 +177,16 @@ export default function AssessmentScreen() {
           ) : null}
           <View style={styles.buttons}>
             <View style={styles.flex}>
-              <Button label="Voltar" onPress={goBack} disabled={state.index === 0} />
+              <Button label="Voltar" onPress={goBack} disabled={state.index === 0 || saving} />
             </View>
             <View style={styles.flex}>
               {/* Parece desabilitado até escolher uma opção, mas o toque explica o motivo. */}
-              <Button label={isLast ? 'Concluir' : 'Próxima'} onPress={handleNext} softDisabled={blockedNext} />
+              <Button
+                label={isLast ? 'Concluir' : 'Próxima'}
+                onPress={handleNext}
+                softDisabled={blockedNext}
+                loading={saving}
+              />
             </View>
           </View>
         </View>

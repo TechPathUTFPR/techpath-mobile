@@ -5,9 +5,8 @@ import { screenColors } from '../theme/screens';
 type Props = { uri?: string | null; size: number };
 
 /**
- * Foto de perfil circular.
- * AVATAR PROVISÓRIO: o app e o backend ainda não têm foto de perfil, então sem
- * `uri` é exibida uma silhueta neutra — não é a foto de nenhuma pessoa.
+ * Foto de perfil circular. Sem `uri` (o usuário ainda não escolheu uma foto ou negou a
+ * permissão) é exibida uma silhueta neutra.
  */
 export function Avatar({ uri, size }: Props) {
   return (
@@ -19,7 +18,7 @@ export function Avatar({ uri, size }: Props) {
           width={size}
           height={size}
           viewBox="0 0 100 100"
-          accessibilityLabel="Foto de perfil provisória (avatar padrão)"
+          accessibilityLabel="Avatar padrão"
         >
           <Circle cx={50} cy={38} r={18} fill={screenColors.avatarGlyph} />
           <Path d="M14 100c0-22 16-36 36-36s36 14 36 36z" fill={screenColors.avatarGlyph} />

@@ -1,79 +1,77 @@
-import { decodeJwtPayload } from '../utils/jwt';
-import { deriveNameFromEmail } from '../utils/userName';
-import {
-  SessionUser,
-  clearToken,
-  clearUser,
-  getToken,
-  getUser,
-  saveToken,
-  saveUser,
-} from './tokenStorage';
+import { ApiError, apiRequest } from './api';
+import { isTokenExpired, isUserToken, userKeyOf } from './sessionRules';
+import { SessionUser, clearToken, clearUser, getToken, getUser, saveToken, saveUser } from './tokenStorage';
 
 export type { SessionUser };
 
-const pickString = (value: unknown): string | null =>
-  typeof value === 'string' && value.trim() ? value.trim() : null;
+export type Session = { token: string; user: SessionUser };
 
-/**
- * Inicia a sessão após login/cadastro bem-sucedido.
- * Nome e e-mail vêm das claims do token, se existirem; senão, do que o app
- * já sabe (e-mail digitado; nome enviado no cadastro).
- */
-export async function startSession(token: string, hint: Partial<SessionUser> = {}): Promise<void> {
-  const claims = decodeJwtPayload(token);
-  const user: SessionUser = {
-    name: pickString(claims?.name) ?? hint.name ?? null,
-    email: pickString(claims?.email) ?? hint.email ?? null,
-    simulated: false,
-  };
+/** Formato de usuário devolvido pelo backend. */
+export type ApiUser = { id: string; name: string; email: string; createdAt?: string };
+
+export const toSessionUser = (user: ApiUser): SessionUser => ({
+  id: user.id,
+  name: user.name,
+  email: user.email,
+});
+
+/** Inicia (ou renova) a sessão: token no SecureStore + dados do usuário. */
+export async function startSession(token: string, user: ApiUser): Promise<Session> {
+  const sessionUser = toSessionUser(user);
   await saveToken(token);
-  await saveUser(user);
+  await saveUser(sessionUser);
+  return { token, user: sessionUser };
 }
 
-/**
- * Sessão do modo SIMULADO: não há servidor nem token. Guarda só nome/e-mail no
- * aparelho (a senha é descartada) e marca `simulated: true` para que o app nunca
- * trate isso como autenticação real.
- */
-export async function startSimulatedSession(email: string): Promise<void> {
-  await clearToken(); // garante que não sobra token real de uma sessão anterior
-  await saveUser({ name: deriveNameFromEmail(email), email: email.trim(), simulated: true });
-}
-
-export type Session = { token: string | null; user: SessionUser | null; simulated: boolean };
-
-/** Sessão atual (real ou simulada) ou null se não houver. */
+/** Sessão salva no aparelho (sem consultar o servidor) ou null. */
 export async function getSession(): Promise<Session | null> {
   const [token, user] = await Promise.all([getToken(), getUser()]);
-  if (!token && !user?.simulated) return null;
-  return { token, user, simulated: !token && !!user?.simulated };
+  if (!token || !user) return null;
+  if (!isUserToken(token) || isTokenExpired(token)) return null;
+  return { token, user };
 }
 
-export const getSessionUser = getUser;
+export type RestoreResult =
+  | { status: 'signedIn'; session: Session; offline: boolean }
+  | { status: 'signedOut' };
 
-/** Atualiza nome/e-mail da sessão salva NESTE aparelho (não altera nenhum servidor). */
-export async function updateSessionUser(patch: { name: string; email: string }): Promise<SessionUser> {
-  const current = await getUser();
-  const next: SessionUser = {
-    name: patch.name,
-    email: patch.email,
-    simulated: current?.simulated ?? false,
-  };
-  await saveUser(next);
-  return next;
+/**
+ * SESSÃO PERSISTENTE: ao abrir o app, reaproveita o token salvo.
+ *  - token ausente, de admin ou vencido → sai;
+ *  - GET /users/me ok → entra e atualiza nome/e-mail;
+ *  - 401 → token revogado/inválido: sai;
+ *  - sem rede → entra em modo offline com os dados salvos (o app mostra o cache).
+ */
+export async function restoreSession(): Promise<RestoreResult> {
+  const saved = await getSession();
+  if (!saved) {
+    await signOut();
+    return { status: 'signedOut' };
+  }
+  try {
+    const me = await apiRequest<ApiUser>('/users/me');
+    const user = toSessionUser(me);
+    await saveUser(user);
+    return { status: 'signedIn', session: { token: saved.token, user }, offline: false };
+  } catch (error) {
+    if (error instanceof ApiError && (error.kind === 'unauthorized' || error.kind === 'not_found')) {
+      await signOut();
+      return { status: 'signedOut' };
+    }
+    return { status: 'signedIn', session: saved, offline: true };
+  }
 }
 
 /**
  * Encerra a sessão NESTE aparelho: apaga o token e os dados de sessão.
- * Não apaga a conta. O backend não tem endpoint de logout (JWT sem estado),
- * então o token não é revogado no servidor — ele só deixa de existir no app.
+ * O backend usa JWT sem estado (não há logout no servidor); o token expira
+ * sozinho (JWT_EXPIRES_IN, padrão 7 dias).
  */
 export async function signOut(): Promise<void> {
   await Promise.all([clearToken(), clearUser()]);
 }
 
-/** Chave que identifica o dono dos dados guardados no aparelho (avaliações/histórico): o e-mail. */
-export function getUserKey(session: Session): string {
-  return session.user?.email?.trim().toLowerCase() || 'sem-email';
+/** Chave dos dados guardados no aparelho para este usuário. */
+export function getUserKey(session: Pick<Session, 'user'>): string {
+  return userKeyOf(session.user);
 }

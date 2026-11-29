@@ -1,54 +1,47 @@
-import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AffinityCard } from '../src/components/AffinityCard';
 import { BrandHeader } from '../src/components/BrandHeader';
 import { Button } from '../src/components/Button';
 import { ResultNotices } from '../src/components/ResultNotices';
-import { SimulatedBadge } from '../src/components/SimulatedBadge';
 import { StateMessage } from '../src/components/StateMessage';
-import { useAssessment, useAssessmentBootstrap } from '../src/features/assessment/AssessmentContext';
+import { useAssessment } from '../src/features/assessment/AssessmentContext';
 import { splitAreas } from '../src/features/assessment/logic';
 import { confirmLeave, useGoToStart } from '../src/features/assessment/navigation';
 import { trailForArea } from '../src/data/trails';
 import { openTrail } from '../src/features/trail/navigation';
+import { useTrails } from '../src/features/trail/TrailContext';
+import { useAuth } from '../src/features/auth/AuthContext';
 import { Alert } from 'react-native';
 import { useNavigateOnce } from '../src/hooks/useNavigateOnce';
-import { getSession } from '../src/services/session';
 import { resultLayout as L } from '../src/theme/screens';
 import { colors } from '../src/theme/tokens';
 import { firstName } from '../src/utils/userName';
 
 /**
- * Resultado resumido. Lê o resultado que já está no AssessmentContext — abrir ou
- * voltar a esta tela NUNCA recalcula nada. Sem resultado (algoritmo pendente),
- * explica o motivo e oferece dados simulados claramente identificados.
+ * Resultado resumido. Mostra o resultado calculado pelo BACKEND (POST /avaliacoes/:id/finalizar);
+ * abrir ou voltar a esta tela NUNCA recalcula nada.
  */
 export default function ResultScreen() {
   const navigateOnce = useNavigateOnce();
   const goToStart = useGoToStart();
-  useAssessmentBootstrap();
-  const { result, state, loadDemoResult } = useAssessment();
-  const [name, setName] = useState<string | null>(null);
-
-  useEffect(() => {
-    getSession()
-      .then((session) => setName(firstName(session?.user?.name)))
-      .catch(() => setName(null));
-  }, []);
+  const { result, state } = useAssessment();
+  const { getAiTrail } = useTrails();
+  const { user } = useAuth();
+  const name = firstName(user?.name);
 
   const { principal } = splitAreas(result);
 
   const handleExit = () =>
     confirmLeave({
       title: 'Sair do resultado?',
-      message: 'Seu resultado continua guardado enquanto o app estiver aberto.',
+      message: 'Seu resultado fica salvo na sua conta e pode ser aberto pelo Histórico.',
       onConfirm: goToStart,
     });
 
-  // Abre a trilha recomendada para a área principal DESTE resultado.
+  // Abre a trilha DESTE resultado: a personalizada pela IA, se existir; senão a padrão da área.
   const handleTrail = () => {
-    const trail = trailForArea(principal?.areaId);
+    const trail = getAiTrail(result?.id) ?? trailForArea(principal?.areaId);
     if (!trail) {
       Alert.alert('Trilha indisponível', 'Ainda não há uma trilha cadastrada para esta área.');
       return;
@@ -66,7 +59,6 @@ export default function ResultScreen() {
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
         <BrandHeader onExit={handleExit} />
         <StateMessage title="Resultado indisponível" message={message}>
-          <Button label="Ver exemplo com dados simulados" variant="secondary" onPress={loadDemoResult} />
           <Button label="Ir para o início" onPress={goToStart} />
         </StateMessage>
       </SafeAreaView>
@@ -76,7 +68,6 @@ export default function ResultScreen() {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <BrandHeader onExit={handleExit} />
-      {result?.simulated ? <SimulatedBadge /> : null}
 
       <ScrollView style={styles.flex} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Text style={styles.title} accessibilityRole="header">

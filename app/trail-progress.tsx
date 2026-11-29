@@ -6,7 +6,6 @@ import { Button } from '../src/components/Button';
 import { CompletionBadge } from '../src/components/icons';
 import { NextStepCard } from '../src/components/NextStepCard';
 import { ProgressBar } from '../src/components/ProgressBar';
-import { SampleContentBadge } from '../src/components/SampleContentBadge';
 import { StateMessage } from '../src/components/StateMessage';
 import { useAssessmentBootstrap } from '../src/features/assessment/AssessmentContext';
 import { firstParam, replaceWithStep } from '../src/features/trail/navigation';
@@ -65,7 +64,6 @@ export default function TrailProgressScreen() {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <BrandHeader onBack={goBack} />
-      <SampleContentBadge />
 
       <ScrollView style={styles.flex} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Text style={styles.title} accessibilityRole="header">

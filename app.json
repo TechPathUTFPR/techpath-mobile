@@ -9,7 +9,14 @@
     "plugins": [
       "expo-router",
       "expo-secure-store",
-      "expo-status-bar"
+      "expo-status-bar",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "O TechPath usa suas fotos para você escolher a foto de perfil.",
+          "cameraPermission": "O TechPath usa a câmera para você tirar a foto de perfil."
+        }
+      ]
     ]
   }
 }

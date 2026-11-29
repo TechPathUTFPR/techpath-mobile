@@ -6,10 +6,9 @@ const USER_KEY = 'techpath.sessionUser';
 
 /** Dados do usuário autenticado exibidos no app. A SENHA nunca é guardada. */
 export type SessionUser = {
+  id: string | null;
   name: string | null;
   email: string | null;
-  /** true = sessão do modo SIMULADO (sem servidor, sem token). */
-  simulated: boolean;
 };
 
 // SecureStore não existe na web; lá usamos apenas memória (some ao recarregar).
@@ -32,6 +31,7 @@ async function removeItem(key: string): Promise<void> {
   await SecureStore.deleteItemAsync(key);
 }
 
+/** O token JWT fica no armazenamento SEGURO do aparelho (Keychain / Keystore). */
 export const saveToken = (token: string) => setItem(TOKEN_KEY, token);
 export const getToken = () => getItem(TOKEN_KEY);
 export const clearToken = () => removeItem(TOKEN_KEY);
@@ -45,9 +45,9 @@ export async function getUser(): Promise<SessionUser | null> {
   try {
     const data = JSON.parse(raw) as Partial<SessionUser>;
     return {
+      id: typeof data.id === 'string' ? data.id : null,
       name: typeof data.name === 'string' ? data.name : null,
       email: typeof data.email === 'string' ? data.email : null,
-      simulated: data.simulated === true,
     };
   } catch {
     return null;

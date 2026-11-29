@@ -1,5 +1,5 @@
 import { ComponentPropsWithoutRef, forwardRef, useState } from 'react';
-import { Pressable, TextInput } from 'react-native';
+import { Pressable, TextInput, type TextInputInstance } from 'react-native';
 import { screenColors } from '../theme/screens';
 import { EyeIcon } from './icons';
 import { TextField } from './TextField';
@@ -12,7 +12,7 @@ type Props = Omit<ComponentPropsWithoutRef<typeof TextField>, 'secureTextEntry' 
   showToggle?: boolean;
 };
 
-export const PasswordField = forwardRef<TextInput, Props>(function PasswordField(
+export const PasswordField = forwardRef<TextInputInstance, Props>(function PasswordField(
   { showToggle = true, ...rest },
   ref,
 ) {

@@ -1,8 +1,7 @@
 import { Alert } from 'react-native';
-import { signOut } from '../services/session';
 
-/** Pede confirmação, encerra a sessão de verdade e só então chama `onSignedOut`. */
-export function confirmSignOut(onSignedOut: () => void): void {
+/** Pede confirmação e encerra a sessão (`signOut` do AuthContext apaga o token do aparelho). */
+export function confirmSignOut(signOut: () => Promise<void>): void {
   Alert.alert('Sair da conta', 'Deseja realmente sair?', [
     { text: 'Cancelar', style: 'cancel' },
     {
@@ -11,7 +10,6 @@ export function confirmSignOut(onSignedOut: () => void): void {
       onPress: async () => {
         try {
           await signOut();
-          onSignedOut();
         } catch {
           Alert.alert('Não foi possível sair', 'Ocorreu um erro ao encerrar a sessão. Tente novamente.');
         }
