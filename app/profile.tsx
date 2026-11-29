@@ -1,51 +1,32 @@
-import { Href, useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { Href, useRouter } from 'expo-router';
+import { useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '../src/components/Button';
 import { MenuCard } from '../src/components/MenuCard';
 import { ProfilePhoto } from '../src/components/ProfilePhoto';
 import { ScreenHeader } from '../src/components/ScreenHeader';
-import { useAssessment } from '../src/features/assessment/AssessmentContext';
+import { useAuth } from '../src/features/auth/AuthContext';
+import { useProfilePhoto } from '../src/features/profile/useProfilePhoto';
+import { friendlyMessage } from '../src/services/apiError';
+import { deleteAccount } from '../src/services/userService';
 import { useNavigateOnce } from '../src/hooks/useNavigateOnce';
-import { SessionUser, getSession } from '../src/services/session';
 import { profileLayout as L } from '../src/theme/screens';
 import { colors, layout } from '../src/theme/tokens';
 import { confirmSignOut } from '../src/utils/confirmSignOut';
 
-/**
- * Itens do menu. `route` é o destino quando a tela existir; enquanto for null,
- * o toque exibe um aviso claro com a dependência (não há rota "de mentira").
- */
-const MENU: { label: string; route: Href | null; missing: string }[] = [
-  { label: 'Minhas Trilhas', route: '/trails', missing: '' },
-  { label: 'Histórico de Resultados', route: '/history', missing: '' },
-  { label: 'Editar Cadastro', route: '/edit-profile', missing: '' },
+const MENU: { label: string; route: Href }[] = [
+  { label: 'Minhas Trilhas', route: '/trails' },
+  { label: 'Histórico de Resultados', route: '/history' },
+  { label: 'Editar Cadastro', route: '/edit-profile' },
 ];
 
 export default function ProfileScreen() {
   const router = useRouter();
   const navigateOnce = useNavigateOnce();
-  const { reset } = useAssessment();
-  const [user, setUser] = useState<SessionUser | null>(null);
-
-  // Recarrega ao voltar do Editar Cadastro, para mostrar os dados atualizados.
-  useFocusEffect(
-    useCallback(() => {
-      let active = true;
-      (async () => {
-        const session = await getSession();
-        if (!session) {
-          router.replace('/login'); // sem sessão não há perfil
-          return;
-        }
-        if (active) setUser(session.user);
-      })().catch(() => {});
-      return () => {
-        active = false;
-      };
-    }, [router]),
-  );
+  const { user, signOut } = useAuth(); // atualiza sozinho após Editar Cadastro
+  const photo = useProfilePhoto();
+  const [deleting, setDeleting] = useState(false);
 
   // Sem nome usa o e-mail; sem nenhum dos dois, "Usuário".
   const displayName = user?.name?.trim() || user?.email?.trim() || 'Usuário';
@@ -55,25 +36,39 @@ export default function ProfileScreen() {
     else router.replace('/home');
   };
 
-  const handleEditPhoto = () => {
-    Alert.alert(
-      'Alterar foto indisponível',
-      'O app e o backend ainda não têm suporte a foto de perfil, então nada foi alterado ou salvo.',
-    );
-  };
+  // Ao sair, o guard de rotas (app/_layout.tsx) leva ao Login automaticamente.
+  const handleSignOut = () => confirmSignOut(signOut);
 
-  const handleSignOut = () =>
-    confirmSignOut(() => {
-      reset(); // limpa a memória (o histórico salvo no aparelho NÃO é apagado)
-      router.replace('/login');
-    });
+  const handleDeleteAccount = () =>
+    Alert.alert(
+      'Excluir conta?',
+      'Sua conta e todas as suas avaliações serão apagadas do servidor. Isso não pode ser desfeito.',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Excluir conta',
+          style: 'destructive',
+          onPress: async () => {
+            setDeleting(true);
+            try {
+              await deleteAccount();
+              await signOut();
+            } catch (error) {
+              Alert.alert('Não foi possível excluir a conta', friendlyMessage(error));
+            } finally {
+              setDeleting(false);
+            }
+          },
+        },
+      ],
+    );
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <ScreenHeader title="Meu Perfil" onBack={goBack} />
 
       <ScrollView style={styles.flex} contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
-        <ProfilePhoto uri={null} onEditPress={handleEditPhoto} />
+        <ProfilePhoto uri={photo.uri} onEditPress={photo.openMenu} />
 
         <Text style={styles.name} numberOfLines={1}>
           {displayName}
@@ -84,11 +79,7 @@ export default function ProfileScreen() {
             <MenuCard
               key={item.label}
               label={item.label}
-              onPress={() => {
-                const route = item.route;
-                if (route) navigateOnce((r) => r.push(route));
-                else Alert.alert(item.label, item.missing);
-              }}
+              onPress={() => navigateOnce((r) => r.push(item.route))}
             />
           ))}
         </View>
@@ -96,6 +87,8 @@ export default function ProfileScreen() {
 
       <View style={styles.footer}>
         <Button label="Sair" onPress={handleSignOut} />
+        <View style={{ height: 12 }} />
+        <Button label="Excluir minha conta" variant="secondary" onPress={handleDeleteAccount} loading={deleting} />
       </View>
     </SafeAreaView>
   );

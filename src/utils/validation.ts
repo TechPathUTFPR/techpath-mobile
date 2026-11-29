@@ -18,9 +18,8 @@ export function validatePassword(value: string): string | null {
 
 /**
  * REGRA DE SENHA DO PROJETO: mínimo de 8 caracteres (definida pelo grupo).
- * Vale para Criar Conta, Redefinir Senha, Editar Cadastro e para o Login em
- * modo simulado. No Login em modo real só se exige senha preenchida (contas
- * antigas podem ter outra regra). Se o backend exigir mais, a mensagem dele é exibida.
+ * Vale para Criar Conta, Redefinir Senha e Editar Cadastro (o backend aplica a mesma
+ * regra). No Login só se exige senha preenchida.
  */
 export const MIN_PASSWORD_LENGTH = 8;
 
@@ -38,10 +37,7 @@ export function validatePasswordConfirmation(password: string, confirmation: str
   return null;
 }
 
-/**
- * LOGIN — regras pedidas pelo grupo para o modo simulado:
- * e-mail = "algo com @" (sem checar domínio/existência) e senha com 8+ caracteres.
- */
+/** LOGIN: e-mail com "@" e senha preenchida; quem confere a conta é o backend. */
 export function validateLoginEmail(value: string): string | null {
   const email = value.trim();
   if (!email) return 'Informe seu e-mail.';
@@ -49,11 +45,8 @@ export function validateLoginEmail(value: string): string | null {
   return null;
 }
 
-export function validateLoginPassword(value: string, simulated: boolean): string | null {
+export function validateLoginPassword(value: string): string | null {
   if (!value) return 'Informe sua senha.';
-  if (simulated && value.length < MIN_PASSWORD_LENGTH) {
-    return `A senha deve ter pelo menos ${MIN_PASSWORD_LENGTH} caracteres.`;
-  }
   return null;
 }
 

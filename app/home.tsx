@@ -1,23 +1,23 @@
 import { useRouter } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ActionCard } from '../src/components/ActionCard';
 import { BrandHeader } from '../src/components/BrandHeader';
 import { LastResultCard } from '../src/components/LastResultCard';
 import { StateMessage } from '../src/components/StateMessage';
-import { useAssessment, useAssessmentBootstrap } from '../src/features/assessment/AssessmentContext';
+import { useAssessment } from '../src/features/assessment/AssessmentContext';
+import { useAuth } from '../src/features/auth/AuthContext';
 import { openTrail } from '../src/features/trail/navigation';
 import { useTrails } from '../src/features/trail/TrailContext';
 import { useNavigateOnce } from '../src/hooks/useNavigateOnce';
-import { getSession } from '../src/services/session';
 import { homeLayout as L } from '../src/theme/screens';
 import { colors } from '../src/theme/tokens';
 import { firstName } from '../src/utils/userName';
 
 /**
  * Home autenticada. Tudo vem do usuário logado:
- *  - nome: sessão;  último resultado: histórico de avaliações (AssessmentContext);
+ *  - nome: sessão (AuthContext);  último resultado: histórico de avaliações (GET /avaliacoes);
  *  - "Continuar trilha": progresso das trilhas (TrailContext, a mesma fonte das outras telas).
  * Atualiza sozinha quando uma avaliação termina ou uma etapa é concluída.
  *
@@ -26,16 +26,10 @@ import { firstName } from '../src/utils/userName';
 export default function HomeScreen() {
   const router = useRouter();
   const navigateOnce = useNavigateOnce();
-  const ready = useAssessmentBootstrap();
-  const { history, loadError, openHistoryResult } = useAssessment();
+  const { ready, history, loadError, offline, openHistoryResult } = useAssessment();
   const { ready: trailsReady, myTrails, continueTrail } = useTrails();
-  const [name, setName] = useState<string | null>(null);
-
-  useEffect(() => {
-    getSession()
-      .then((session) => setName(firstName(session?.user?.name)))
-      .catch(() => setName(null));
-  }, []);
+  const { user } = useAuth();
+  const name = firstName(user?.name);
 
   const latest = useMemo(
     () => [...history].sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime())[0] ?? null,
@@ -44,8 +38,11 @@ export default function HomeScreen() {
 
   const startAssessment = () => navigateOnce((r) => r.push('/how-it-works'));
 
-  const seeResult = () => {
-    if (latest && openHistoryResult(latest.id)) navigateOnce((r) => r.push('/result-details'));
+  const seeResult = async () => {
+    if (!latest) return;
+    const res = await openHistoryResult(latest.id);
+    if (res.ok) navigateOnce((r) => r.push('/result-details'));
+    else Alert.alert('Não foi possível abrir o resultado', res.error ?? 'Tente novamente.');
   };
 
   const continueTrailPress = () => {
@@ -62,7 +59,7 @@ export default function HomeScreen() {
   let body;
   if (!ready || !trailsReady) {
     body = <StateMessage loading message="Carregando…" />;
-  } else if (loadError) {
+  } else if (loadError && history.length === 0) {
     body = <StateMessage title="Não foi possível carregar seus dados" message={loadError} />;
   } else {
     body = (
@@ -73,6 +70,9 @@ export default function HomeScreen() {
           </Text>
           <Text style={styles.subtitle}>Continue explorando seu caminho.</Text>
         </Pressable>
+        {offline ? (
+          <Text style={styles.offline}>Sem conexão: mostrando os dados salvos neste aparelho.</Text>
+        ) : null}
 
         <View style={styles.card}>
           {latest ? (
@@ -96,6 +96,24 @@ export default function HomeScreen() {
             onPress={continueTrailPress}
           />
         </View>
+        {latest ? (
+          <View style={styles.actions}>
+            <ActionCard
+              title="Trilha com IA"
+              description="Personalize sua trilha com seus objetivos"
+              onPress={() =>
+                navigateOnce((r) => r.push({ pathname: '/ai-trail', params: { assessmentId: latest.id } }))
+              }
+            />
+            <ActionCard
+              title="Livros da área"
+              description={`Sugestões para ${latest.title}`}
+              onPress={() =>
+                navigateOnce((r) => r.push({ pathname: '/resources', params: { area: latest.areaCodes[0] } }))
+              }
+            />
+          </View>
+        ) : null}
       </ScrollView>
     );
   }
@@ -134,4 +152,5 @@ const styles = StyleSheet.create({
     color: colors.textPrimary,
   },
   actions: { marginTop: L.actionsTop, flexDirection: 'row', gap: L.actionGap },
+  offline: { marginTop: 8, fontSize: 12, color: colors.textStrong },
 });

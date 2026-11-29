@@ -1,10 +1,9 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useRef, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BrandHeader } from '../src/components/BrandHeader';
 import { Button } from '../src/components/Button';
-import { SampleContentBadge } from '../src/components/SampleContentBadge';
 import { StateMessage } from '../src/components/StateMessage';
 import { StepBadge } from '../src/components/StepBadge';
 import { useAssessmentBootstrap } from '../src/features/assessment/AssessmentContext';
@@ -86,7 +85,6 @@ export default function TrailStepScreen() {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <BrandHeader onBack={goBack} />
-      <SampleContentBadge />
 
       <ScrollView style={styles.flex} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={{ marginTop: L.badgeTop }}>
@@ -119,6 +117,38 @@ export default function TrailStepScreen() {
             <Text style={styles.boxText}>Conteúdo ainda não cadastrado.</Text>
           )}
         </View>
+
+        {step.practice ? (
+          <>
+            <Text style={[styles.heading, { marginTop: L.section2Top }]} accessibilityRole="header">
+              Pratique
+            </Text>
+            <View style={[styles.box, styles.listBox]}>
+              <Text style={styles.boxText}>{step.practice}</Text>
+            </View>
+          </>
+        ) : null}
+
+        {step.searchTerms && step.searchTerms.length > 0 ? (
+          <>
+            <Text style={[styles.heading, { marginTop: L.section2Top }]} accessibilityRole="header">
+              Livros sobre o tema
+            </Text>
+            <View style={styles.chips}>
+              {step.searchTerms.map((term) => (
+                <Pressable
+                  key={term}
+                  style={({ pressed }) => [styles.chip, pressed && { opacity: 0.7 }]}
+                  onPress={() => router.push({ pathname: '/resources', params: { q: term } })}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Buscar livros sobre ${term}`}
+                >
+                  <Text style={styles.chipText}>📚 {term}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </>
+        ) : null}
       </ScrollView>
 
       <View style={styles.footer}>
@@ -170,6 +200,9 @@ const styles = StyleSheet.create({
   },
   listBox: { minHeight: 0, paddingVertical: L.listPaddingVertical },
   boxText: { fontSize: L.boxFont, lineHeight: L.boxLine, color: colors.textPrimary },
+  chips: { marginTop: L.boxTop, flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: { borderRadius: 16, backgroundColor: '#F1EAFE', paddingHorizontal: 12, paddingVertical: 8 },
+  chipText: { fontSize: 13, fontWeight: '600', color: colors.textPrimary },
   listItem: { fontSize: L.listFont, lineHeight: L.listLine, fontWeight: '500', color: colors.textPrimary },
   footer: {
     paddingHorizontal: L.footerPaddingHorizontal,

@@ -4,7 +4,7 @@ export type HistoryFilter = 'todos' | 'favoritos' | 'recentes';
 
 /**
  * - todos:     todos os resultados do usuário, na ordem em que foram concluídos (mais antigo primeiro)
- * - favoritos: só os marcados como favoritos (o sistema de favoritos ainda não existe => lista vazia)
+ * - favoritos: só os marcados como favoritos (favoritos ficam salvos neste aparelho)
  * - recentes:  ordenados por data, do mais recente para o mais antigo
  */
 export function applyHistoryFilter(history: HistoryItem[], filter: HistoryFilter): HistoryItem[] {
@@ -20,7 +20,7 @@ export function applyHistoryFilter(history: HistoryItem[], filter: HistoryFilter
 
 export function emptyMessage(filter: HistoryFilter): string {
   if (filter === 'favoritos') {
-    return 'Você ainda não tem resultados favoritos. A função de favoritar ainda não está disponível.';
+    return 'Você ainda não tem resultados favoritos. Toque em "☆ Favoritar" em um resultado.';
   }
   return 'Você ainda não fez nenhuma avaliação. Toque em "Nova Avaliação" para começar.';
 }

@@ -1,5 +1,5 @@
 import { ReactNode, forwardRef } from 'react';
-import { StyleSheet, Text, TextInput, TextInputProps, View } from 'react-native';
+import { StyleSheet, Text, TextInput, TextInputProps, View, type TextInputInstance } from 'react-native';
 import { colors, fontSizes, layout } from '../theme/tokens';
 
 type Props = TextInputProps & {
@@ -9,7 +9,7 @@ type Props = TextInputProps & {
   rightAccessory?: ReactNode;
 };
 
-export const TextField = forwardRef<TextInput, Props>(function TextField(
+export const TextField = forwardRef<TextInputInstance, Props>(function TextField(
   { error, rightAccessory, style, ...rest },
   ref,
 ) {

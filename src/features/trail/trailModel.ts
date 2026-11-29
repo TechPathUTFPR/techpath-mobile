@@ -94,7 +94,7 @@ export type MyTrail = {
   total: number;
   percent: number;
   finished: boolean;
-  /** O sistema de favoritos ainda não existe: sempre false. */
+  /** Favoritada pelo usuário (guardado neste aparelho). */
   favorite: boolean;
 };
 
@@ -111,6 +111,7 @@ export function buildMyTrails(
   history: { completedAt: string; areaCodes: string[] }[],
   progress: ProgressStore,
   catalog: TrailDef[] = TRAILS,
+  favorites: readonly string[] = [],
 ): MyTrail[] {
   const added = new Map<string, { trail: TrailDef; addedAt: string }>();
   [...history]
@@ -136,7 +137,7 @@ export function buildMyTrails(
       total: view.total,
       percent: view.percent,
       finished: view.finished,
-      favorite: false,
+      favorite: favorites.includes(trail.id),
     };
   });
 }

@@ -6,9 +6,9 @@ import { AffinityRow } from '../src/components/AffinityRow';
 import { BrandHeader } from '../src/components/BrandHeader';
 import { Button } from '../src/components/Button';
 import { ResultNotices } from '../src/components/ResultNotices';
-import { SimulatedBadge } from '../src/components/SimulatedBadge';
 import { StateMessage } from '../src/components/StateMessage';
-import { useAssessment, useAssessmentBootstrap } from '../src/features/assessment/AssessmentContext';
+import { useAssessment } from '../src/features/assessment/AssessmentContext';
+import { useTrails } from '../src/features/trail/TrailContext';
 import { splitAreas } from '../src/features/assessment/logic';
 import { trailForArea } from '../src/data/trails';
 import { openTrail } from '../src/features/trail/navigation';
@@ -25,8 +25,8 @@ import { colors } from '../src/theme/tokens';
 export default function ResultDetailsScreen() {
   const router = useRouter();
   const navigateOnce = useNavigateOnce();
-  useAssessmentBootstrap();
   const { result } = useAssessment();
+  const { getAiTrail } = useTrails();
   const { principal, others } = splitAreas(result);
 
   const goBack = () => {
@@ -34,9 +34,9 @@ export default function ResultDetailsScreen() {
     else router.replace('/result');
   };
 
-  // Abre a trilha recomendada para a área principal DESTE resultado.
+  // Abre a trilha DESTE resultado: a personalizada pela IA, se existir; senão a padrão da área.
   const handleTrail = () => {
-    const trail = trailForArea(principal?.areaId);
+    const trail = getAiTrail(result?.id) ?? trailForArea(principal?.areaId);
     if (!trail) {
       Alert.alert('Trilha indisponível', 'Ainda não há uma trilha cadastrada para esta área.');
       return;
@@ -58,7 +58,6 @@ export default function ResultDetailsScreen() {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
       <BrandHeader onBack={goBack} />
-      {result?.simulated ? <SimulatedBadge /> : null}
 
       <ScrollView style={styles.flex} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.card}>
@@ -93,6 +92,13 @@ export default function ResultDetailsScreen() {
 
       <View style={styles.footer}>
         <Button label="Ver minha trilha de estudos" variant="brand" onPress={handleTrail} />
+        <View style={{ height: resultLayout.footerGap }} />
+        <Button
+          label="Livros recomendados da área"
+          onPress={() =>
+            navigateOnce((r) => r.push({ pathname: '/resources', params: { area: principal.areaId } }))
+          }
+        />
       </View>
     </SafeAreaView>
   );

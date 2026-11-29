@@ -3,7 +3,6 @@ import { useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { FilterChip } from '../src/components/FilterChip';
-import { SampleContentBadge } from '../src/components/SampleContentBadge';
 import { ScreenHeader } from '../src/components/ScreenHeader';
 import { TrailCard } from '../src/components/TrailCard';
 import { useAssessmentBootstrap } from '../src/features/assessment/AssessmentContext';
@@ -23,14 +22,14 @@ const FILTERS: { key: TrailFilter; label: string }[] = [
 /**
  * Minhas Trilhas: as trilhas do usuário (recomendadas pelas avaliações concluídas).
  * Filtros: Todos (ordem de recomendação), Recentes (última atividade) e Favoritos
- * (ainda não existe sistema de favoritos: lista vazia com aviso).
+ * (estrela no cartão, salvo neste aparelho).
  */
 export default function TrailsScreen() {
   const router = useRouter();
   const navigateOnce = useNavigateOnce();
   const { width } = useWindowDimensions();
   const ready = useAssessmentBootstrap();
-  const { ready: trailsReady, myTrails } = useTrails();
+  const { ready: trailsReady, myTrails, toggleTrailFavorite } = useTrails();
   const [filter, setFilter] = useState<TrailFilter>('todos');
 
   const data = useMemo(() => applyTrailFilter(myTrails, filter), [myTrails, filter]);
@@ -56,7 +55,6 @@ export default function TrailsScreen() {
           />
         ))}
       </View>
-      <SampleContentBadge />
 
       {!ready || !trailsReady ? (
         <View style={styles.center}>
@@ -77,6 +75,8 @@ export default function TrailsScreen() {
               coverUrl={item.trail.coverUrl}
               width={cardWidth}
               onPress={() => navigateOnce((r) => openTrail(r, item.trail.id))}
+              favorite={item.favorite}
+              onToggleFavorite={() => toggleTrailFavorite(item.trail.id)}
             />
           )}
           ListEmptyComponent={<Text style={styles.empty}>{emptyTrailMessage(filter)}</Text>}
