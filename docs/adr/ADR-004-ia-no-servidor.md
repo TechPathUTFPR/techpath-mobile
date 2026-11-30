@@ -29,8 +29,9 @@ código convencional: o texto livre ("estágio em 6 meses, já sei HTML") muda o
   depois responde 502.
 - A IA **não gera links**, só termos de busca. Os links reais vêm da Open Library.
 - Modelo padrão `gemini-3.8-flash` (o `gemini-2.5-flash` passou a responder 404 para novos usuários em 11/2026).
-  Em 429/500/503 o backend repete o modelo uma vez; se continuar falhando, ou em 404, tenta os modelos de
-  `GEMINI_FALLBACK_MODELS`. Tudo cabe num orçamento de 45 s, porque o app espera no máximo 60 s.
+  Em 429/500/503, tempo esgotado ou falha de rede, o backend repete o modelo uma vez. Se continuar falhando, ou
+  em 404, tenta os modelos de `GEMINI_FALLBACK_MODELS`. Cada chamada tem até `GEMINI_TIMEOUT_MS` (padrão 45 s) e
+  tudo cabe em `GEMINI_TOTAL_BUDGET_MS` (padrão 80 s), porque o app espera no máximo 100 s.
 - Erros mapeados: sem chave → 503, cota/rede → 503, formato → 502, gerações seguidas → 429 (15 s).
   O app mostra o motivo e sempre oferece a **trilha padrão**.
 - A trilha gerada é salva no servidor (`trilhas_ia`) e copiada no aparelho, então abre offline.

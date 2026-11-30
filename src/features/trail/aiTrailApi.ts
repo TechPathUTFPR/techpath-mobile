@@ -10,7 +10,7 @@ export const aiTrailApi = {
       await apiRequest<unknown>(`/avaliacoes/${assessmentId}/trilha-ia`, {
         method: 'POST',
         body: prefs,
-        timeoutMs: 60000, // a geração pode levar alguns segundos
+        timeoutMs: 100000, // a geração pode levar até ~80 s (tentativas + modelos reserva no backend)
       }),
     ),
   remove: (assessmentId: string) =>

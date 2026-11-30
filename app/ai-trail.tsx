@@ -253,7 +253,7 @@ export default function AiTrailScreen() {
           ) : null}
 
           {generating ? (
-            <Text style={styles.hint}>A IA está montando sua trilha. Isso pode levar até 30 segundos…</Text>
+            <Text style={styles.hint}>A IA está montando sua trilha. Costuma levar de 10 a 40 segundos; se a IA estiver ocupada, até 1 minuto e meio…</Text>
           ) : null}
         </ScrollView>
       </KeyboardAvoidingView>
